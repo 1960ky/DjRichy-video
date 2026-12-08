@@ -685,4 +685,39 @@ public class MainActivity extends Activity {
 
         if (players[0] == null || players[1] == null) {
             return;
+        }
+
+        float volumeA = (100 - value) / 100f;
+        float volumeB = value / 100f;
+
+        players[0].setVolume(volumeA);
+        players[1].setVolume(volumeB);
+    }
+
+    private void applyVideoMix(int value) {
+
+        if (outputLayers[0] == null ||
+                outputLayers[1] == null) {
+            return;
+        }
+
+        outputLayers[0].setAlpha(1f);
+        outputLayers[1].setAlpha(value / 100f);
+    }
+
+    private void toast(String message) {
+        Toast.makeText(
+                this, message, Toast.LENGTH_SHORT
+        ).show();
+    }
+
+    @Override
+    protected void onDestroy() {
+
+        for (int i = 0; i < 2; i++) {
+
+            if (players[i] != null) {
+                players[i].release();
+                players[i] = null;
+                }
    
