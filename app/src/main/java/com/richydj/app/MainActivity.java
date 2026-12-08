@@ -3,9 +3,13 @@ package com.richydj.app;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.content.Intent;
+import android.net.Uri;
 import android.graphics.Color;
 import android.view.Gravity;
 import android.view.View;
+import android.view.TextureView;
+import android.view.Surface;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -13,23 +17,38 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.media3.ui.PlayerView;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.Player;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.video.VideoSize;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.common.VideoSize;
 
+import java.util.Locale;
+
+@UnstableApi
 public class MainActivity extends Activity {
 
     private final int BG = Color.rgb(10, 14, 21);
     private final int PANEL = Color.rgb(25, 34, 47);
     private final int ACCENT = Color.rgb(0, 220, 190);
-    private final int WHITE = Color.WHITE;
 
-    private TextView deckAName, deckBName;
-    private TextView videoStatus;
-    private PlayerView mainVideo;
+    private ExoPlayer[] players = new ExoPlayer[2];
+    private TextureView[] textures = new TextureView[2];
+    private Surface[] surfaces = new Surface[2];
+
+    private TextView[] names = new TextView[2];
+    private TextView outputStatus;
+
+    private FrameLayout output;
+    private SeekBar videoFader;
+    private SeekBar audioFader;
 
     private int selectedDeck = 0;
+    private final int PICK_VIDEO = 100;
 
     private int dp(float value) {
-        return (int) (value * getResources()
+        return (int)(value * getResources()
                 .getDisplayMetrics().density + 0.5f);
     }
 
@@ -42,9 +61,10 @@ public class MainActivity extends Activity {
         );
 
         buildInterface();
+        createPlayers();
     }
 
-    private TextView text(String value, int size, int color) {
+    private TextView label(String value, int size, int color) {
         TextView t = new TextView(this);
         t.setText(value);
         t.setTextSize(size);
@@ -57,77 +77,49 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(value);
         b.setTextSize(10);
-        b.setTextColor(WHITE);
         b.setAllCaps(false);
+        b.setTextColor(Color.WHITE);
         return b;
-    }
-
-    private LinearLayout.LayoutParams params(
-            int width, int height) {
-        return new LinearLayout.LayoutParams(width, height);
     }
 
     private void buildInterface() {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(7), dp(4), dp(7), dp(4));
+        root.setPadding(dp(6), dp(3), dp(6), dp(3));
         root.setBackgroundColor(BG);
 
-        // HEADER
+        root.addView(label(
+                "RICHY DJ 2.0  |  VIDEO MIXER",
+                18, ACCENT
+        ), new LinearLayout.LayoutParams(-1, dp(38)));
 
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
+        // MAIN OUTPUT
 
-        TextView logo = text(
-                "RICHY DJ 2.0", 20, ACCENT
+        output = new FrameLayout(this);
+        output.setBackgroundColor(Color.BLACK);
+
+        outputStatus = label(
+                "RICHY DJ VIDEO OUTPUT\nLOAD VIDEOS TO BEGIN",
+                16, ACCENT
         );
 
-        header.addView(logo,
-                new LinearLayout.LayoutParams(0, dp(42), 1));
-
-        header.addView(text(
-                "AUDIO + VIDEO EDITION", 10, WHITE
-        ));
-
-        root.addView(header);
-
-        // MAIN VIDEO OUTPUT
-
-        FrameLayout videoFrame = new FrameLayout(this);
-        videoFrame.setBackgroundColor(Color.BLACK);
-
-        mainVideo = new PlayerView(this);
-        mainVideo.setUseController(false);
-        mainVideo.setBackgroundColor(Color.BLACK);
-
-        videoFrame.addView(mainVideo,
+        output.addView(outputStatus,
                 new FrameLayout.LayoutParams(-1, -1));
 
-        videoStatus = text(
-                "RICHY DJ VIDEO OUTPUT\n\nLOAD A VIDEO TO BEGIN",
-                17, ACCENT
-        );
+        root.addView(output,
+                new LinearLayout.LayoutParams(-1, 0, 1));
 
-        videoFrame.addView(videoStatus,
-                new FrameLayout.LayoutParams(-1, -1));
-
-        LinearLayout.LayoutParams videoParams =
-                new LinearLayout.LayoutParams(-1, 0, 1);
-
-        videoParams.setMargins(0, dp(3), 0, dp(5));
-        root.addView(videoFrame, videoParams);
-
-        // TWO DECKS
+        // DECKS
 
         LinearLayout decks = new LinearLayout(this);
         decks.setOrientation(LinearLayout.HORIZONTAL);
 
         decks.addView(createDeck(0),
-                new LinearLayout.LayoutParams(0, dp(185), 1));
+                new LinearLayout.LayoutParams(0, dp(175), 1));
 
         decks.addView(createDeck(1),
-                new LinearLayout.LayoutParams(0, dp(185), 1));
+                new LinearLayout.LayoutParams(0, dp(175), 1));
 
         root.addView(decks);
 
@@ -135,135 +127,292 @@ public class MainActivity extends Activity {
 
         LinearLayout mixer = new LinearLayout(this);
         mixer.setOrientation(LinearLayout.HORIZONTAL);
-        mixer.setGravity(Gravity.CENTER);
         mixer.setBackgroundColor(PANEL);
         mixer.setPadding(dp(5), dp(2), dp(5), dp(2));
 
         LinearLayout audio = new LinearLayout(this);
         audio.setOrientation(LinearLayout.VERTICAL);
-        audio.addView(text("AUDIO CROSSFADER", 9, ACCENT));
+        audio.addView(label("AUDIO MIX", 9, ACCENT));
 
-        SeekBar audioFade = new SeekBar(this);
-        audioFade.setMax(100);
-        audioFade.setProgress(50);
-        audio.addView(audioFade);
+        audioFader = new SeekBar(this);
+        audioFader.setMax(100);
+        audioFader.setProgress(50);
+        audioFader.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+                    public void onProgressChanged(
+                            SeekBar s, int v, boolean user) {
+                        applyAudioMix(v);
+                    }
+                    public void onStartTrackingTouch(SeekBar s) {}
+                    public void onStopTrackingTouch(SeekBar s) {}
+                }
+        );
+
+        audio.addView(audioFader);
 
         LinearLayout video = new LinearLayout(this);
         video.setOrientation(LinearLayout.VERTICAL);
-        video.addView(text("VIDEO TRANSITION", 9, ACCENT));
+        video.addView(label("VIDEO BLEND", 9, ACCENT));
 
-        SeekBar videoFade = new SeekBar(this);
-        videoFade.setMax(100);
-        videoFade.setProgress(50);
-        video.addView(videoFade);
+        videoFader = new SeekBar(this);
+        videoFader.setMax(100);
+        videoFader.setProgress(0);
+        videoFader.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+                    public void onProgressChanged(
+                            SeekBar s, int v, boolean user) {
+                        applyVideoMix(v);
+                    }
+                    public void onStartTrackingTouch(SeekBar s) {}
+                    public void onStopTrackingTouch(SeekBar s) {}
+                }
+        );
+
+        video.addView(videoFader);
 
         mixer.addView(audio,
-                new LinearLayout.LayoutParams(0, dp(52), 1));
+                new LinearLayout.LayoutParams(0, dp(48), 1));
 
         mixer.addView(video,
-                new LinearLayout.LayoutParams(0, dp(52), 1));
+                new LinearLayout.LayoutParams(0, dp(48), 1));
 
         root.addView(mixer);
 
         setContentView(root);
     }
 
-    private LinearLayout createDeck(int deck) {
+    private LinearLayout createDeck(int d) {
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        box.setPadding(dp(4), dp(3), dp(4), dp(3));
+        box.setPadding(dp(3), dp(2), dp(3), dp(2));
         box.setBackgroundColor(PANEL);
 
-        LinearLayout.LayoutParams boxParams =
-                new LinearLayout.LayoutParams(0, dp(185), 1);
+        LinearLayout.LayoutParams deckParams =
+                new LinearLayout.LayoutParams(0, dp(175), 1);
 
-        boxParams.setMargins(dp(2), 0, dp(2), dp(3));
-        box.setLayoutParams(boxParams);
+        deckParams.setMargins(dp(2), dp(2), dp(2), dp(2));
+        box.setLayoutParams(deckParams);
 
-        String name = deck == 0 ? "DECK A" : "DECK B";
+        box.addView(label(
+                d == 0 ? "DECK A" : "DECK B",
+                13, ACCENT
+        ));
 
-        box.addView(text(name, 14, ACCENT));
+        names[d] = label("No video loaded", 9, Color.WHITE);
+        box.addView(names[d]);
 
-        TextView trackName = text(
-                "No video loaded", 10, WHITE
-        );
+        TextureView preview = new TextureView(this);
+        textures[d] = preview;
 
-        if (deck == 0) {
-            deckAName = trackName;
-        } else {
-            deckBName = trackName;
-        }
-
-        box.addView(trackName);
-
-        // VIDEO PREVIEW PANEL
-
-        FrameLayout preview = new FrameLayout(this);
-        preview.setBackgroundColor(Color.BLACK);
-
-        TextView previewLabel = text(
-                name + "\nVIDEO PREVIEW", 11, ACCENT
-        );
-
-        preview.addView(previewLabel,
+        FrameLayout previewFrame = new FrameLayout(this);
+        previewFrame.setBackgroundColor(Color.BLACK);
+        previewFrame.addView(preview,
                 new FrameLayout.LayoutParams(-1, -1));
 
-        box.addView(preview,
+        box.addView(previewFrame,
                 new LinearLayout.LayoutParams(-1, 0, 1));
-
-        // JOG WHEEL AREA
-
-        TextView jog = text(
-                "◉\nCDJ JOG WHEEL", 14, WHITE
-        );
-
-        jog.setBackgroundColor(Color.rgb(42, 52, 67));
-
-        box.addView(jog,
-                new LinearLayout.LayoutParams(-1, dp(38)));
-
-        // DECK BUTTONS
 
         LinearLayout controls = new LinearLayout(this);
         controls.setGravity(Gravity.CENTER);
 
         Button load = button("LOAD");
-        load.setOnClickListener(v -> {
-            selectedDeck = deck;
-            Toast.makeText(this,
-                    "Video loading will be connected next",
-                    Toast.LENGTH_SHORT).show();
-        });
+        load.setOnClickListener(v -> chooseVideo(d));
 
         Button play = button("PLAY");
-        play.setOnClickListener(v -> showMessage(
-                "Playback engine will be connected next"
-        ));
+        play.setOnClickListener(v -> togglePlay(d));
 
-        Button cue = button("CUE");
-        cue.setOnClickListener(v -> showMessage(
-                "Cue control will be connected next"
-        ));
+        Button stop = button("STOP");
+        stop.setOnClickListener(v -> stopDeck(d));
 
         controls.addView(load,
-                new LinearLayout.LayoutParams(0, dp(36), 1));
+                new LinearLayout.LayoutParams(0, dp(34), 1));
 
         controls.addView(play,
-                new LinearLayout.LayoutParams(0, dp(36), 1));
+                new LinearLayout.LayoutParams(0, dp(34), 1));
 
-        controls.addView(cue,
-                new LinearLayout.LayoutParams(0, dp(36), 1));
+        controls.addView(stop,
+                new LinearLayout.LayoutParams(0, dp(34), 1));
 
         box.addView(controls);
 
         return box;
     }
 
-    private void showMessage(String message) {
+    private void createPlayers() {
+
+        for (int i = 0; i < 2; i++) {
+            final int d = i;
+
+            players[d] = new ExoPlayer.Builder(this).build();
+
+            textures[d].setSurfaceTextureListener(
+                    new TextureView.SurfaceTextureListener() {
+
+                public void onSurfaceTextureAvailable(
+                        android.graphics.SurfaceTexture texture,
+                        int width, int height) {
+
+                    surfaces[d] = new Surface(texture);
+                    players[d].setVideoSurface(surfaces[d]);
+                }
+
+                public void onSurfaceTextureSizeChanged(
+                        android.graphics.SurfaceTexture texture,
+                        int width, int height) {}
+
+                public boolean onSurfaceTextureDestroyed(
+                        android.graphics.SurfaceTexture texture) {
+
+                    players[d].clearVideoSurface();
+                    if (surfaces[d] != null) {
+                        surfaces[d].release();
+                        surfaces[d] = null;
+                    }
+                    return true;
+                }
+
+                public void onSurfaceTextureUpdated(
+                        android.graphics.SurfaceTexture texture) {}
+            });
+        }
+
+        applyVideoMix(0);
+        applyAudioMix(50);
+    }
+
+    private void chooseVideo(int d) {
+        selectedDeck = d;
+
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("video/*");
+
+        startActivityForResult(intent, PICK_VIDEO);
+    }
+
+    @Override
+    protected void onActivityResult(
+            int requestCode, int resultCode, Intent data) {
+
+        super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == PICK_VIDEO &&
+                resultCode == RESULT_OK &&
+                data != null && data.getData() != null) {
+
+            Uri uri = data.getData();
+
+            try {
+                getContentResolver().takePersistableUriPermission(
+                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                );
+            } catch (Exception ignored) {}
+
+            loadVideo(selectedDeck, uri);
+        }
+    }
+
+    private void loadVideo(int d, Uri uri) {
+
+        MediaItem item = MediaItem.fromUri(uri);
+
+        players[d].setMediaItem(item);
+        players[d].prepare();
+
+        names[d].setText("Video loaded");
+
+        outputStatus.setVisibility(View.GONE);
+
+        if (d == 0) {
+            videoFader.setProgress(0);
+        } else {
+            videoFader.setProgress(100);
+        }
+
+        players[d].setPlayWhenReady(false);
+
+        Toast.makeText(
+                this, "Video loaded to Deck " +
+                (d == 0 ? "A" : "B"),
+                Toast.LENGTH_SHORT
+        ).show();
+    }
+
+    private void togglePlay(int d) {
+
+        if (players[d] == null ||
+                players[d].getMediaItemCount() == 0) {
+            toast("Load a video first");
+            return;
+        }
+
+        if (players[d].isPlaying()) {
+            players[d].pause();
+        } else {
+            players[d].play();
+        }
+    }
+
+    private void stopDeck(int d) {
+        if (players[d] != null) {
+            players[d].pause();
+            players[d].seekTo(0);
+        }
+    }
+
+    private void applyAudioMix(int value) {
+
+        if (players[0] == null || players[1] == null) return;
+
+        float a = (100 - value) / 100f;
+        float b = value / 100f;
+
+        players[0].setVolume(a);
+        players[1].setVolume(b);
+    }
+
+    private void applyVideoMix(int value) {
+
+        if (textures[0] == null || textures[1] == null) return;
+
+        float a = (100 - value) / 100f;
+        float b = value / 100f;
+
+        textures[0].setAlpha(a);
+        textures[1].setAlpha(b);
+
+        if (value < 50) {
+            textures[0].bringToFront();
+            textures[1].bringToFront();
+        } else {
+            textures[1].bringToFront();
+            textures[0].bringToFront();
+        }
+    }
+
+    private void toast(String message) {
         Toast.makeText(
                 this, message, Toast.LENGTH_SHORT
         ).show();
+    }
+
+    @Override
+    protected void onDestroy() {
+
+        for (int i = 0; i < 2; i++) {
+            if (players[i] != null) {
+                players[i].release();
+                players[i] = null;
+            }
+
+            if (surfaces[i] != null) {
+                surfaces[i].release();
+                surfaces[i] = null;
+            }
+        }
+
+        super.onDestroy();
     }
 }
