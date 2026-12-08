@@ -6,10 +6,11 @@ import android.os.Bundle;
 import android.content.Intent;
 import android.net.Uri;
 import android.graphics.Color;
+import android.graphics.SurfaceTexture;
 import android.view.Gravity;
-import android.view.View;
 import android.view.TextureView;
 import android.view.Surface;
+import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -22,8 +23,6 @@ import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.common.util.UnstableApi;
 
-import java.util.Locale;
-
 @UnstableApi
 public class MainActivity extends Activity {
 
@@ -32,18 +31,17 @@ public class MainActivity extends Activity {
     private final int ACCENT = Color.rgb(0, 220, 190);
 
     private ExoPlayer[] players = new ExoPlayer[2];
-    private TextureView[] textures = new TextureView[2];
+    private TextureView[] outputLayers = new TextureView[2];
     private Surface[] surfaces = new Surface[2];
 
     private TextView[] names = new TextView[2];
     private TextView outputStatus;
 
-    private FrameLayout output;
     private SeekBar videoFader;
     private SeekBar audioFader;
 
     private int selectedDeck = 0;
-    private final int PICK_VIDEO = 100;
+    private static final int PICK_VIDEO = 100;
 
     private int dp(float value) {
         return (int)(value * getResources()
@@ -92,23 +90,42 @@ public class MainActivity extends Activity {
                 18, ACCENT
         ), new LinearLayout.LayoutParams(-1, dp(38)));
 
-        // MAIN OUTPUT
+        // MAIN VIDEO OUTPUT
 
-        output = new FrameLayout(this);
+        FrameLayout output = new FrameLayout(this);
         output.setBackgroundColor(Color.BLACK);
 
+        outputLayers[0] = new TextureView(this);
+        outputLayers[1] = new TextureView(this);
+
+        // The upper layer must support transparency.
+        outputLayers[0].setOpaque(true);
+        outputLayers[1].setOpaque(false);
+
+        outputLayers[0].setAlpha(1f);
+        outputLayers[1].setAlpha(0f);
+
+        output.addView(outputLayers[0],
+                new FrameLayout.LayoutParams(-1, -1));
+
+        output.addView(outputLayers[1],
+                new FrameLayout.LayoutParams(-1, -1));
+
         outputStatus = label(
-                "RICHY DJ VIDEO OUTPUT\nLOAD VIDEOS TO BEGIN",
+                "RICHY DJ VIDEO OUTPUT\n\nLOAD A VIDEO TO BEGIN",
                 16, ACCENT
         );
 
         output.addView(outputStatus,
                 new FrameLayout.LayoutParams(-1, -1));
 
-        root.addView(output,
-                new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout.LayoutParams outputParams =
+                new LinearLayout.LayoutParams(-1, 0, 1);
 
-        // DECKS
+        outputParams.setMargins(0, dp(3), 0, dp(5));
+        root.addView(output, outputParams);
+
+        // DECK CONTROLS
 
         LinearLayout decks = new LinearLayout(this);
         decks.setOrientation(LinearLayout.HORIZONTAL);
@@ -135,6 +152,7 @@ public class MainActivity extends Activity {
         audioFader = new SeekBar(this);
         audioFader.setMax(100);
         audioFader.setProgress(50);
+
         audioFader.setOnSeekBarChangeListener(
                 new SeekBar.OnSeekBarChangeListener() {
                     public void onProgressChanged(
@@ -155,6 +173,7 @@ public class MainActivity extends Activity {
         videoFader = new SeekBar(this);
         videoFader.setMax(100);
         videoFader.setProgress(0);
+
         videoFader.setOnSeekBarChangeListener(
                 new SeekBar.OnSeekBarChangeListener() {
                     public void onProgressChanged(
@@ -184,7 +203,7 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        box.setPadding(dp(3), dp(2), dp(3), dp(2));
+        box.setPadding(dp(3), dp(3), dp(3), dp(3));
         box.setBackgroundColor(PANEL);
 
         LinearLayout.LayoutParams deckParams =
@@ -195,22 +214,16 @@ public class MainActivity extends Activity {
 
         box.addView(label(
                 d == 0 ? "DECK A" : "DECK B",
-                13, ACCENT
+                14, ACCENT
         ));
 
-        names[d] = label("No video loaded", 9, Color.WHITE);
+        names[d] = label("No video loaded", 10, Color.WHITE);
         box.addView(names[d]);
 
-        TextureView preview = new TextureView(this);
-        textures[d] = preview;
-
-        FrameLayout previewFrame = new FrameLayout(this);
-        previewFrame.setBackgroundColor(Color.BLACK);
-        previewFrame.addView(preview,
-                new FrameLayout.LayoutParams(-1, -1));
-
-        box.addView(previewFrame,
-                new LinearLayout.LayoutParams(-1, 0, 1));
+        box.addView(label(
+                d == 0 ? "VIDEO LAYER A" : "VIDEO LAYER B",
+                9, Color.LTGRAY
+        ), new LinearLayout.LayoutParams(-1, 0, 1));
 
         LinearLayout controls = new LinearLayout(this);
         controls.setGravity(Gravity.CENTER);
@@ -225,13 +238,13 @@ public class MainActivity extends Activity {
         stop.setOnClickListener(v -> stopDeck(d));
 
         controls.addView(load,
-                new LinearLayout.LayoutParams(0, dp(34), 1));
+                new LinearLayout.LayoutParams(0, dp(38), 1));
 
         controls.addView(play,
-                new LinearLayout.LayoutParams(0, dp(34), 1));
+                new LinearLayout.LayoutParams(0, dp(38), 1));
 
         controls.addView(stop,
-                new LinearLayout.LayoutParams(0, dp(34), 1));
+                new LinearLayout.LayoutParams(0, dp(38), 1));
 
         box.addView(controls);
 
@@ -241,38 +254,73 @@ public class MainActivity extends Activity {
     private void createPlayers() {
 
         for (int i = 0; i < 2; i++) {
+
             final int d = i;
 
             players[d] = new ExoPlayer.Builder(this).build();
 
-            textures[d].setSurfaceTextureListener(
+            players[d].addListener(new Player.Listener() {
+
+                @Override
+                public void onPlaybackStateChanged(int state) {
+
+                    if (state == Player.STATE_READY) {
+                        names[d].setText("Video ready");
+
+                        outputStatus.setVisibility(View.GONE);
+                    }
+                }
+
+                @Override
+                public void onPlayerError(
+                        androidx.media3.common.PlaybackException error) {
+
+                    names[d].setText("Playback error");
+
+                    Toast.makeText(
+                            MainActivity.this,
+                            "Could not play Deck " +
+                            (d == 0 ? "A" : "B"),
+                            Toast.LENGTH_SHORT
+                    ).show();
+                }
+            });
+
+            outputLayers[d].setSurfaceTextureListener(
                     new TextureView.SurfaceTextureListener() {
 
+                @Override
                 public void onSurfaceTextureAvailable(
-                        android.graphics.SurfaceTexture texture,
+                        SurfaceTexture texture,
                         int width, int height) {
 
                     surfaces[d] = new Surface(texture);
+
                     players[d].setVideoSurface(surfaces[d]);
                 }
 
+                @Override
                 public void onSurfaceTextureSizeChanged(
-                        android.graphics.SurfaceTexture texture,
+                        SurfaceTexture texture,
                         int width, int height) {}
 
+                @Override
                 public boolean onSurfaceTextureDestroyed(
-                        android.graphics.SurfaceTexture texture) {
+                        SurfaceTexture texture) {
 
                     players[d].clearVideoSurface();
+
                     if (surfaces[d] != null) {
                         surfaces[d].release();
                         surfaces[d] = null;
                     }
+
                     return true;
                 }
 
+                @Override
                 public void onSurfaceTextureUpdated(
-                        android.graphics.SurfaceTexture texture) {}
+                        SurfaceTexture texture) {}
             });
         }
 
@@ -281,6 +329,7 @@ public class MainActivity extends Activity {
     }
 
     private void chooseVideo(int d) {
+
         selectedDeck = d;
 
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -314,34 +363,26 @@ public class MainActivity extends Activity {
 
     private void loadVideo(int d, Uri uri) {
 
+        names[d].setText("Loading...");
+
         MediaItem item = MediaItem.fromUri(uri);
 
         players[d].setMediaItem(item);
         players[d].prepare();
-
-        names[d].setText("Video loaded");
-
-        outputStatus.setVisibility(View.GONE);
+        players[d].pause();
 
         if (d == 0) {
             videoFader.setProgress(0);
         } else {
             videoFader.setProgress(100);
         }
-
-        players[d].setPlayWhenReady(false);
-
-        Toast.makeText(
-                this, "Video loaded to Deck " +
-                (d == 0 ? "A" : "B"),
-                Toast.LENGTH_SHORT
-        ).show();
     }
 
     private void togglePlay(int d) {
 
         if (players[d] == null ||
                 players[d].getMediaItemCount() == 0) {
+
             toast("Load a video first");
             return;
         }
@@ -354,6 +395,7 @@ public class MainActivity extends Activity {
     }
 
     private void stopDeck(int d) {
+
         if (players[d] != null) {
             players[d].pause();
             players[d].seekTo(0);
@@ -373,24 +415,17 @@ public class MainActivity extends Activity {
 
     private void applyVideoMix(int value) {
 
-        if (textures[0] == null || textures[1] == null) return;
+        if (outputLayers[0] == null ||
+                outputLayers[1] == null) return;
 
-        float a = (100 - value) / 100f;
-        float b = value / 100f;
-
-        textures[0].setAlpha(a);
-        textures[1].setAlpha(b);
-
-        if (value < 50) {
-            textures[0].bringToFront();
-            textures[1].bringToFront();
-        } else {
-            textures[1].bringToFront();
-            textures[0].bringToFront();
-        }
+        // Deck A is the base layer.
+        // Deck B fades over Deck A.
+        outputLayers[0].setAlpha(1f);
+        outputLayers[1].setAlpha(value / 100f);
     }
 
     private void toast(String message) {
+
         Toast.makeText(
                 this, message, Toast.LENGTH_SHORT
         ).show();
@@ -400,6 +435,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
 
         for (int i = 0; i < 2; i++) {
+
             if (players[i] != null) {
                 players[i].release();
                 players[i] = null;
