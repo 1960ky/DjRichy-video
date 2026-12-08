@@ -20,9 +20,7 @@ import android.widget.Toast;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.video.VideoSize;
 import androidx.media3.common.util.UnstableApi;
-import androidx.media3.common.VideoSize;
 
 import java.util.Locale;
 
