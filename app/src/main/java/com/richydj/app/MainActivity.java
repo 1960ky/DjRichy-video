@@ -6,11 +6,15 @@ import android.os.Bundle;
 import android.content.Intent;
 import android.net.Uri;
 import android.graphics.Color;
-import android.graphics.SurfaceTexture;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
 import android.view.TextureView;
 import android.view.Surface;
-import android.view.View;
+import android.view.SurfaceTexture;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -20,8 +24,10 @@ import android.widget.Toast;
 
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.Player;
-import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.common.PlaybackParameters;
+import androidx.media3.common.PlaybackException;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.exoplayer.ExoPlayer;
 
 @UnstableApi
 public class MainActivity extends Activity {
@@ -35,10 +41,14 @@ public class MainActivity extends Activity {
     private Surface[] surfaces = new Surface[2];
 
     private TextView[] names = new TextView[2];
+    private TextView[] pitchLabels = new TextView[2];
     private TextView outputStatus;
 
     private SeekBar videoFader;
     private SeekBar audioFader;
+
+    private long[] cuePositions = {0, 0};
+    private float[] deckSpeed = {1f, 1f};
 
     private int selectedDeck = 0;
     private static final int PICK_VIDEO = 100;
@@ -78,6 +88,13 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    private LinearLayout horizontal() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        return row;
+    }
+
     private void buildInterface() {
 
         LinearLayout root = new LinearLayout(this);
@@ -86,11 +103,9 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(BG);
 
         root.addView(label(
-                "RICHY DJ 2.0  |  VIDEO MIXER",
-                18, ACCENT
-        ), new LinearLayout.LayoutParams(-1, dp(38)));
-
-        // MAIN VIDEO OUTPUT
+                "RICHY DJ 2.0  |  AUDIO & VIDEO",
+                17, ACCENT
+        ), new LinearLayout.LayoutParams(-1, dp(34)));
 
         FrameLayout output = new FrameLayout(this);
         output.setBackgroundColor(Color.BLACK);
@@ -98,7 +113,6 @@ public class MainActivity extends Activity {
         outputLayers[0] = new TextureView(this);
         outputLayers[1] = new TextureView(this);
 
-        // The upper layer must support transparency.
         outputLayers[0].setOpaque(true);
         outputLayers[1].setOpaque(false);
 
@@ -122,23 +136,18 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams outputParams =
                 new LinearLayout.LayoutParams(-1, 0, 1);
 
-        outputParams.setMargins(0, dp(3), 0, dp(5));
+        outputParams.setMargins(0, dp(3), 0, dp(4));
         root.addView(output, outputParams);
 
-        // DECK CONTROLS
-
-        LinearLayout decks = new LinearLayout(this);
-        decks.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout decks = horizontal();
 
         decks.addView(createDeck(0),
-                new LinearLayout.LayoutParams(0, dp(175), 1));
+                new LinearLayout.LayoutParams(0, dp(255), 1));
 
         decks.addView(createDeck(1),
-                new LinearLayout.LayoutParams(0, dp(175), 1));
+                new LinearLayout.LayoutParams(0, dp(255), 1));
 
         root.addView(decks);
-
-        // MIXER
 
         LinearLayout mixer = new LinearLayout(this);
         mixer.setOrientation(LinearLayout.HORIZONTAL);
@@ -147,12 +156,11 @@ public class MainActivity extends Activity {
 
         LinearLayout audio = new LinearLayout(this);
         audio.setOrientation(LinearLayout.VERTICAL);
-        audio.addView(label("AUDIO MIX", 9, ACCENT));
+        audio.addView(label("AUDIO CROSSFADE", 9, ACCENT));
 
         audioFader = new SeekBar(this);
         audioFader.setMax(100);
         audioFader.setProgress(50);
-
         audioFader.setOnSeekBarChangeListener(
                 new SeekBar.OnSeekBarChangeListener() {
                     public void onProgressChanged(
@@ -173,7 +181,6 @@ public class MainActivity extends Activity {
         videoFader = new SeekBar(this);
         videoFader.setMax(100);
         videoFader.setProgress(0);
-
         videoFader.setOnSeekBarChangeListener(
                 new SeekBar.OnSeekBarChangeListener() {
                     public void onProgressChanged(
@@ -206,27 +213,27 @@ public class MainActivity extends Activity {
         box.setPadding(dp(3), dp(3), dp(3), dp(3));
         box.setBackgroundColor(PANEL);
 
-        LinearLayout.LayoutParams deckParams =
-                new LinearLayout.LayoutParams(0, dp(175), 1);
+        LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(0, dp(255), 1);
 
-        deckParams.setMargins(dp(2), dp(2), dp(2), dp(2));
-        box.setLayoutParams(deckParams);
+        params.setMargins(dp(2), dp(2), dp(2), dp(2));
+        box.setLayoutParams(params);
 
-        box.addView(label(
-                d == 0 ? "DECK A" : "DECK B",
-                14, ACCENT
-        ));
+        box.addView(label(d == 0 ? "DECK A" : "DECK B",
+                14, ACCENT));
 
         names[d] = label("No video loaded", 10, Color.WHITE);
         box.addView(names[d]);
 
-        box.addView(label(
-                d == 0 ? "VIDEO LAYER A" : "VIDEO LAYER B",
-                9, Color.LTGRAY
-        ), new LinearLayout.LayoutParams(-1, 0, 1));
+        JogWheel wheel = new JogWheel(d);
 
-        LinearLayout controls = new LinearLayout(this);
-        controls.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams wheelParams =
+                new LinearLayout.LayoutParams(dp(125), dp(125));
+
+        wheelParams.setMargins(0, dp(3), 0, dp(3));
+        box.addView(wheel, wheelParams);
+
+        LinearLayout controls = horizontal();
 
         Button load = button("LOAD");
         load.setOnClickListener(v -> chooseVideo(d));
@@ -238,17 +245,193 @@ public class MainActivity extends Activity {
         stop.setOnClickListener(v -> stopDeck(d));
 
         controls.addView(load,
-                new LinearLayout.LayoutParams(0, dp(38), 1));
-
+                new LinearLayout.LayoutParams(0, dp(35), 1));
         controls.addView(play,
-                new LinearLayout.LayoutParams(0, dp(38), 1));
-
+                new LinearLayout.LayoutParams(0, dp(35), 1));
         controls.addView(stop,
-                new LinearLayout.LayoutParams(0, dp(38), 1));
+                new LinearLayout.LayoutParams(0, dp(35), 1));
 
         box.addView(controls);
 
+        LinearLayout pitchRow = horizontal();
+
+        Button slower = button("−");
+        slower.setOnClickListener(v -> bendPitch(d, -0.02f));
+
+        pitchLabels[d] = label("0%", 11, ACCENT);
+
+        Button faster = button("+");
+        faster.setOnClickListener(v -> bendPitch(d, 0.02f));
+
+        pitchRow.addView(slower,
+                new LinearLayout.LayoutParams(0, dp(34), 1));
+        pitchRow.addView(pitchLabels[d],
+                new LinearLayout.LayoutParams(0, dp(34), 2));
+        pitchRow.addView(faster,
+                new LinearLayout.LayoutParams(0, dp(34), 1));
+
+        box.addView(pitchRow);
+
+        SeekBar pitch = new SeekBar(this);
+        pitch.setMax(40);
+        pitch.setProgress(20);
+
+        pitch.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+                    public void onProgressChanged(
+                            SeekBar s, int value, boolean user) {
+                        setPitch(d, 0.8f + value / 100f);
+                    }
+                    public void onStartTrackingTouch(SeekBar s) {}
+                    public void onStopTrackingTouch(SeekBar s) {}
+                }
+        );
+
+        box.addView(pitch);
+
+        LinearLayout cueRow = horizontal();
+
+        Button cueSave = button("SET CUE");
+        cueSave.setOnClickListener(v -> saveCue(d));
+
+        Button cueGo = button("CUE");
+        cueGo.setOnClickListener(v -> returnToCue(d));
+
+        cueRow.addView(cueSave,
+                new LinearLayout.LayoutParams(0, dp(34), 1));
+        cueRow.addView(cueGo,
+                new LinearLayout.LayoutParams(0, dp(34), 1));
+
+        box.addView(cueRow);
+
         return box;
+    }
+
+    private class JogWheel extends View {
+
+        private Paint paint = new Paint(3);
+        private float angle = 0f;
+        private float previousAngle;
+        private boolean dragging = false;
+        private final int deck;
+
+        JogWheel(int deck) {
+            super(MainActivity.this);
+            this.deck = deck;
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        }
+
+        private float touchAngle(float x, float y) {
+            return (float)Math.atan2(
+                    y - getHeight() / 2f,
+                    x - getWidth() / 2f
+            );
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
+            float radius = Math.min(cx, cy) - dp(5);
+
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.rgb(8, 10, 15));
+            canvas.drawCircle(cx, cy, radius, paint);
+
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(3));
+            paint.setColor(ACCENT);
+            canvas.drawCircle(cx, cy, radius - dp(3), paint);
+
+            paint.setColor(Color.DKGRAY);
+            paint.setStrokeWidth(dp(1));
+
+            for (int i = 0; i < 36; i++) {
+                double a = Math.toRadians(i * 10 + angle);
+                float x1 = cx + (float)Math.cos(a) * radius * 0.78f;
+                float y1 = cy + (float)Math.sin(a) * radius * 0.78f;
+                float x2 = cx + (float)Math.cos(a) * radius * 0.92f;
+                float y2 = cy + (float)Math.sin(a) * radius * 0.92f;
+                canvas.drawLine(x1, y1, x2, y2, paint);
+            }
+
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(PANEL);
+            canvas.drawCircle(cx, cy, radius * 0.48f, paint);
+
+            paint.setColor(ACCENT);
+            canvas.drawCircle(cx, cy, radius * 0.11f, paint);
+
+            paint.setColor(Color.WHITE);
+            paint.setTextSize(dp(11));
+            paint.setTextAlign(Paint.Align.CENTER);
+            canvas.drawText(
+                    deck == 0 ? "A" : "B",
+                    cx, cy + radius * 0.32f, paint
+            );
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+
+            float x = event.getX();
+            float y = event.getY();
+
+            switch (event.getAction()) {
+
+                case MotionEvent.ACTION_DOWN:
+                    previousAngle = touchAngle(x, y);
+                    dragging = true;
+                    return true;
+
+                case MotionEvent.ACTION_MOVE:
+                    if (dragging && players[deck] != null &&
+                            players[deck].getMediaItemCount() > 0) {
+
+                        float current = touchAngle(x, y);
+                        float delta = current - previousAngle;
+
+                        while (delta > Math.PI) delta -= 2 * Math.PI;
+                        while (delta < -Math.PI) delta += 2 * Math.PI;
+
+                        angle += (float)Math.toDegrees(delta);
+
+                        long seekChange = (long)(
+                                delta * 1200
+                        );
+
+                        long position = players[deck].getCurrentPosition();
+                        long duration = players[deck].getDuration();
+
+                        if (duration > 0) {
+                            long target = Math.max(0,
+                                    Math.min(duration,
+                                            position + seekChange));
+                            players[deck].seekTo(target);
+                        }
+
+                        previousAngle = current;
+                        invalidate();
+                    }
+                    return true;
+
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    dragging = false;
+                    performClick();
+                    return true;
+            }
+
+            return true;
+        }
+
+        @Override
+        public boolean performClick() {
+            super.performClick();
+            return true;
+        }
     }
 
     private void createPlayers() {
@@ -263,24 +446,20 @@ public class MainActivity extends Activity {
 
                 @Override
                 public void onPlaybackStateChanged(int state) {
-
                     if (state == Player.STATE_READY) {
                         names[d].setText("Video ready");
-
                         outputStatus.setVisibility(View.GONE);
                     }
                 }
 
                 @Override
-                public void onPlayerError(
-                        androidx.media3.common.PlaybackException error) {
-
+                public void onPlayerError(PlaybackException error) {
                     names[d].setText("Playback error");
 
                     Toast.makeText(
                             MainActivity.this,
                             "Could not play Deck " +
-                            (d == 0 ? "A" : "B"),
+                                    (d == 0 ? "A" : "B"),
                             Toast.LENGTH_SHORT
                     ).show();
                 }
@@ -295,7 +474,6 @@ public class MainActivity extends Activity {
                         int width, int height) {
 
                     surfaces[d] = new Surface(texture);
-
                     players[d].setVideoSurface(surfaces[d]);
                 }
 
@@ -329,7 +507,6 @@ public class MainActivity extends Activity {
     }
 
     private void chooseVideo(int d) {
-
         selectedDeck = d;
 
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -362,14 +539,17 @@ public class MainActivity extends Activity {
     }
 
     private void loadVideo(int d, Uri uri) {
-
         names[d].setText("Loading...");
 
-        MediaItem item = MediaItem.fromUri(uri);
+        cuePositions[d] = 0;
+        deckSpeed[d] = 1f;
 
-        players[d].setMediaItem(item);
+        players[d].setMediaItem(MediaItem.fromUri(uri));
         players[d].prepare();
         players[d].pause();
+        players[d].setPlaybackParameters(
+                new PlaybackParameters(1f, 1f)
+        );
 
         if (d == 0) {
             videoFader.setProgress(0);
@@ -382,7 +562,6 @@ public class MainActivity extends Activity {
 
         if (players[d] == null ||
                 players[d].getMediaItemCount() == 0) {
-
             toast("Load a video first");
             return;
         }
@@ -395,15 +574,56 @@ public class MainActivity extends Activity {
     }
 
     private void stopDeck(int d) {
-
         if (players[d] != null) {
             players[d].pause();
             players[d].seekTo(0);
         }
     }
 
-    private void applyAudioMix(int value) {
+    private void saveCue(int d) {
+        if (players[d] == null ||
+                players[d].getMediaItemCount() == 0) {
+            toast("Load a video first");
+            return;
+        }
 
+        cuePositions[d] = players[d].getCurrentPosition();
+        toast("Deck " + (d == 0 ? "A" : "B") + " cue saved");
+    }
+
+    private void returnToCue(int d) {
+        if (players[d] == null ||
+                players[d].getMediaItemCount() == 0) {
+            toast("Load a video first");
+            return;
+        }
+
+        players[d].seekTo(cuePositions[d]);
+        players[d].pause();
+    }
+
+    private void setPitch(int d, float speed) {
+
+        speed = Math.max(0.8f, Math.min(1.2f, speed));
+        deckSpeed[d] = speed;
+
+        if (players[d] != null) {
+            players[d].setPlaybackParameters(
+                    new PlaybackParameters(speed, 1f)
+            );
+        }
+
+        int percent = Math.round((speed - 1f) * 100f);
+        pitchLabels[d].setText(
+                (percent > 0 ? "+" : "") + percent + "%"
+        );
+    }
+
+    private void bendPitch(int d, float change) {
+        setPitch(d, deckSpeed[d] + change);
+    }
+
+    private void applyAudioMix(int value) {
         if (players[0] == null || players[1] == null) return;
 
         float a = (100 - value) / 100f;
@@ -414,18 +634,14 @@ public class MainActivity extends Activity {
     }
 
     private void applyVideoMix(int value) {
-
         if (outputLayers[0] == null ||
                 outputLayers[1] == null) return;
 
-        // Deck A is the base layer.
-        // Deck B fades over Deck A.
         outputLayers[0].setAlpha(1f);
         outputLayers[1].setAlpha(value / 100f);
     }
 
     private void toast(String message) {
-
         Toast.makeText(
                 this, message, Toast.LENGTH_SHORT
         ).show();
@@ -442,11 +658,4 @@ public class MainActivity extends Activity {
             }
 
             if (surfaces[i] != null) {
-                surfaces[i].release();
-                surfaces[i] = null;
-            }
-        }
-
-        super.onDestroy();
-    }
-}
+                surfaces[i].releas
